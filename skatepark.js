@@ -308,16 +308,31 @@ function end(){
     netPub(roomTopic(),{t:"end",score:G.score,name:NET.name});
     if(NET.lineNames){ delete NET.lineNames[NET.name]; renderActiveLine(); }
   }
+  NET.lastOppoName = NET.oppo ? NET.oppo.name : null;
   updateBoard(); beat();
   const quips=[[0,"The park's still crawling. Lace up and go again."],[800,"Decent sweep. The locals nod at you."],[2200,"Clean lines. You're basically park staff now."],[4500,"LEGEND. The concrete is spotless."]];
   let q=quips[0][1]; for(const [m,t] of quips) if(G.score>=m) q=t;
   document.getElementById("endQuip").innerHTML="<b>"+q+"</b>";
   endOverlay.classList.remove("hidden");
+  refreshRematchUI();
   if(rumbleGain&&AC) rumbleGain.gain.setTargetAtTime(0,AC.currentTime,0.1);
   thump(140,55,0.35,0.12);
 }
+function backToMenu(){
+  // Returns to the lobby without touching the plaza connection — only the
+  // just-finished match room (if any) is left, so presence/inbox stay alive
+  // and a rematch invite can still reach the same opponent.
+  if(NET.room) leaveRoom();
+  G.mode="start";
+  hud.style.display="none";
+  liveBoardEl.style.display="none";
+  endOverlay.classList.add("hidden");
+  startOverlay.classList.remove("hidden");
+  beat(); renderRoster();
+}
 {const el=document.getElementById("startBtn"); if(el) el.addEventListener("click", start);}
 {const el=document.getElementById("restartBtn"); if(el) el.addEventListener("click", start);}
+{const el=document.getElementById("mainMenuBtn"); if(el) el.addEventListener("click", backToMenu);}
 
 // ============================================================
 // UPDATE LOOP — physics, collisions, combos, HUD
@@ -815,7 +830,7 @@ const NET={
   name:"מקומי #"+(100+Math.floor(Math.random()*900)),
   mq:null, ok:false, roster:{}, room:null, isHost:false,
   oppo:null, oppoFinal:null, pendingRoom:null, posT:0, starting:false,
-  inboxTopic:null,
+  inboxTopic:null, lastOppoName:null,
 };
 const lobbyList=document.getElementById("lobbyList");
 const lobbyConn=document.getElementById("lobbyConn");
@@ -945,12 +960,22 @@ function renderRoster(){
   if(!ids.length){
     const li=document.createElement("li");
     li.innerHTML='<span class="st">'+(NET.ok?"הפלאזה ריקה כרגע":"אין חיבור לפלאזה")+'</span>';
-    lobbyList.appendChild(li); return;
+    lobbyList.appendChild(li);
+    refreshRematchUI();
+    return;
   }
+  // the player you just faced floats to the top, so a rematch is one tap away
+  ids.sort((a,b)=>{
+    const aLast = NET.roster[a].name===NET.lastOppoName ? 1 : 0;
+    const bLast = NET.roster[b].name===NET.lastOppoName ? 1 : 0;
+    return bLast-aLast;
+  });
   for(const id of ids){
     const p=NET.roster[id];
     const li=document.createElement("li");
-    const nm=document.createElement("span"); nm.textContent=p.name;
+    const isLastOppo = !!NET.lastOppoName && p.name===NET.lastOppoName;
+    if(isLastOppo){ li.style.border="1px solid var(--yellow)"; li.style.background="rgba(230,169,37,.12)"; }
+    const nm=document.createElement("span"); nm.textContent=(isLastOppo?"🔁 ":"")+p.name;
     const st=document.createElement("span"); st.className="st"; st.textContent=p.st==="play"?"בליין 🛹":"בפלאזה";
     const b=document.createElement("button"); b.className="chBtn"; b.textContent="הזמן לליין";
     b.disabled = p.st==="play" || !NET.ok;
@@ -967,7 +992,32 @@ function renderRoster(){
     });
     li.append(nm,st,b); lobbyList.appendChild(li);
   }
+  refreshRematchUI();
 }
+function refreshRematchUI(){
+  // Shown only on the end screen: lets you re-challenge the player you just
+  // faced in one tap if they're still hanging around the plaza.
+  const box=document.getElementById("rematchBox");
+  if(!box) return;
+  const txt=document.getElementById("rematchText");
+  const oppName=NET.lastOppoName;
+  const stillHere = !!oppName && Object.values(NET.roster).some(p=>p.name===oppName && p.st!=="play");
+  if(G.mode==="over" && stillHere){
+    box.style.display="flex";
+    if(txt) txt.textContent = oppName+" עדיין נמצא בפלאזה — אפשר לאתגר אותו שוב!";
+  } else {
+    box.style.display="none";
+  }
+}
+{const el=document.getElementById("rematchBtn"); if(el) el.addEventListener("click",()=>{
+  const oppName=NET.lastOppoName;
+  if(!oppName) return;
+  NET.pendingRoom="room_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,6);
+  netPub(inboxTopicFor(oppName),{type:"CHALLENGE_INVITE",challengerName:NET.name,room:NET.pendingRoom});
+  el.textContent="נשלח..."; el.disabled=true;
+  blip(620,0.06,"square",0.03);
+  setTimeout(()=>{ el.textContent="הזמן לליין נוסף 🛹"; el.disabled=false; },4000);
+});}
 {const el=document.getElementById("challAcceptBtn"); if(el) el.addEventListener("click",()=>{
   const inv=pendingInvite;
   // 1. Hide modal instantly and restore interaction
